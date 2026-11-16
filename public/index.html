@@ -32,6 +32,15 @@
 
         <article class="endpoint-card">
             <div class="endpoint-head">
+                <p class="method post">POST</p>
+                <h3>Add an App</h3>
+            </div>
+            <p>Adds a new app to the list. The data is checked with Joi first, and the response says whether it was added. Send it as form data with an optional <code>img</code> icon (image, under 2MB).</p>
+            <p class="endpoint-path">/api/apps</p>
+        </article>
+
+        <article class="endpoint-card">
+            <div class="endpoint-head">
                 <p class="method">GET</p>
                 <h3>App Images</h3>
             </div>
@@ -48,6 +57,7 @@
             <li><code>description</code> string</li>
             <li><code>color</code> card theme</li>
             <li><code>img_name</code> image path</li>
+            <li><code>website</code> link (optional)</li>
         </ul>
     </section>
 

@@ -146,6 +146,23 @@ code {
     font-weight: bold;
 }
 
+.endpoint-card .method.post {
+    background: var(--yellow);
+    color: var(--green);
+}
+
+.endpoint-path {
+    margin: 0;
+    padding: 10px 18px;
+    border-radius: 12px;
+    display: inline-block;
+    background: var(--light-green);
+    color: var(--green) !important;
+    font-family: monospace;
+    font-size: 16px;
+    font-weight: bold;
+}
+
 .endpoint-head h3 {
     margin: 0;
     font-size: 22px;

@@ -1,5 +1,9 @@
 const express = require("express");
 const cors = require("cors");
+const Joi = require("joi");
+const multer = require("multer");
+const path = require("path");
+const fs = require("fs");
 const app = express();
 
 const PORT = process.env.PORT || 3001;
@@ -9,6 +13,40 @@ app.use(cors());
 
 //serves index.html, styles.css and the images folder
 app.use(express.static("public"));
+app.use(express.json());
+
+//uploaded app icons are saved into public/images with a unique name
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    cb(null, "./public/images/");
+  },
+  filename: (req, file, cb) => {
+    cb(null, Date.now() + path.extname(file.originalname).toLowerCase());
+  },
+});
+
+//only small image files are accepted so nothing huge ends up on the site
+const upload = multer({
+  storage,
+  limits: { fileSize: 2 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (file.mimetype.startsWith("image/")) {
+      cb(null, true);
+    } else {
+      cb(new Error("The icon must be an image file."));
+    }
+  },
+});
+
+//categories a new app can be added to, and the card color each one uses
+const categoryColors = {
+  Budgeting: "",
+  Savings: "purple",
+  Investing: "gold",
+  Credit: "",
+  Transfers: "gold",
+  Transportation: "red",
+};
 
 //list of finance apps shown on the Resources page of the react site
 const apps = [
@@ -20,6 +58,7 @@ const apps = [
     description: "Free all-in-one budgeting, spending tracking, and bill reminders. Syncs with your bank automatically.",
     color: "",
     img_name: "images/mint.svg",
+    website: "https://mint.intuit.com",
   },
   {
     _id: 2,
@@ -29,6 +68,7 @@ const apps = [
     description: "\"You Need A Budget\" — proactive budgeting app with a great student discount. Highly reviewed.",
     color: "",
     img_name: "images/ynab.svg",
+    website: "https://www.ynab.com",
   },
   {
     _id: 3,
@@ -38,6 +78,7 @@ const apps = [
     description: "Round up purchases and invest the spare change automatically. Great way to start investing with $0.",
     color: "gold",
     img_name: "images/acorns.svg",
+    website: "https://www.acorns.com",
   },
   {
     _id: 4,
@@ -47,6 +88,7 @@ const apps = [
     description: "High-yield savings account with 4–5% APY. No minimums, no fees. Keep your emergency fund here.",
     color: "purple",
     img_name: "images/ally.svg",
+    website: "https://www.ally.com",
   },
   {
     _id: 5,
@@ -56,6 +98,7 @@ const apps = [
     description: "Free credit score monitoring, alerts, and personalized tips. Check your score without hurting it.",
     color: "",
     img_name: "images/creditkarma.svg",
+    website: "https://www.creditkarma.com",
   },
   {
     _id: 6,
@@ -65,6 +108,7 @@ const apps = [
     description: "Split bills, pay rent, and transfer money instantly. Use for splitting costs with roommates.",
     color: "gold",
     img_name: "images/venmo.svg",
+    website: "https://venmo.com",
   },
   {
     _id: 7,
@@ -74,6 +118,7 @@ const apps = [
     description: "Find the cheapest gas stations near you. Can save $0.20–0.50 per gallon.",
     color: "red",
     img_name: "images/gasbuddy.svg",
+    website: "https://www.gasbuddy.com",
   },
   {
     _id: 8,
@@ -83,6 +128,7 @@ const apps = [
     description: "Digital envelope budgeting — allocate money to categories at the start of the month.",
     color: "",
     img_name: "images/goodbudget.svg",
+    website: "https://goodbudget.com",
   },
 ];
 
@@ -93,6 +139,51 @@ app.get("/", (req, res) => {
 //get request that sends the list of apps to the client
 app.get("/api/apps", (req, res) => {
   res.json(apps);
+});
+
+//checks a new app before it is added (the react form uses the same rules)
+const validateApp = (newApp) => {
+  const schema = Joi.object({
+    name: Joi.string().trim().min(2).max(40).required(),
+    category: Joi.string().valid(...Object.keys(categoryColors)).required(),
+    price: Joi.string().valid("FREE", "PAID").required(),
+    description: Joi.string().trim().min(10).max(200).required(),
+    website: Joi.string().trim().uri({ scheme: ["http", "https"] }).allow(""),
+  });
+
+  return schema.validate(newApp);
+};
+
+//post request that adds a new app to the list
+app.post("/api/apps", (req, res) => {
+  upload.single("img")(req, res, (uploadError) => {
+    if (uploadError) {
+      const message = uploadError.code === "LIMIT_FILE_SIZE" ? "The icon must be smaller than 2MB." : uploadError.message;
+      return res.status(400).send({ success: false, message });
+    }
+
+    const result = validateApp(req.body);
+
+    if (result.error) {
+      //remove the uploaded icon since the app was not added
+      if (req.file) fs.unlink(req.file.path, () => {});
+      return res.status(400).send({ success: false, message: result.error.details[0].message.replace(/"/g, "") });
+    }
+
+    const newApp = {
+      _id: Math.max(0, ...apps.map((item) => item._id)) + 1,
+      name: result.value.name,
+      category: result.value.category,
+      price: result.value.price,
+      description: result.value.description,
+      color: categoryColors[result.value.category],
+      img_name: req.file ? "images/" + req.file.filename : "images/default.svg",
+      website: result.value.website || "",
+    };
+
+    apps.push(newApp);
+    res.status(201).send({ success: true, message: `${newApp.name} was added!`, app: newApp });
+  });
 });
 
 app.listen(PORT, () => {
