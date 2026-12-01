@@ -141,7 +141,7 @@ app.get("/api/apps", (req, res) => {
   res.json(apps);
 });
 
-//checks a new app before it is added (the react form uses the same rules)
+//checks an app before it is added or edited (the react form uses the same rules)
 const validateApp = (newApp) => {
   const schema = Joi.object({
     name: Joi.string().trim().min(2).max(40).required(),
@@ -184,6 +184,66 @@ app.post("/api/apps", (req, res) => {
     apps.push(newApp);
     res.status(201).send({ success: true, message: `${newApp.name} was added!`, app: newApp });
   });
+});
+
+//deletes an icon that was uploaded through the form (the starting icons are never removed)
+const removeUploadedIcon = (imgName) => {
+  const fileName = path.basename(imgName);
+  if (/^\d+\./.test(fileName)) {
+    fs.unlink(path.join(__dirname, "public", "images", fileName), () => {});
+  }
+};
+
+//put request that edits an app (a new icon is optional, otherwise the old one is kept)
+app.put("/api/apps/:id", (req, res) => {
+  upload.single("img")(req, res, (uploadError) => {
+    if (uploadError) {
+      const message = uploadError.code === "LIMIT_FILE_SIZE" ? "The icon must be smaller than 2MB." : uploadError.message;
+      return res.status(400).send({ success: false, message });
+    }
+
+    const appToEdit = apps.find((item) => item._id === parseInt(req.params.id));
+
+    if (!appToEdit) {
+      if (req.file) fs.unlink(req.file.path, () => {});
+      return res.status(404).send({ success: false, message: "That app could not be found." });
+    }
+
+    const result = validateApp(req.body);
+
+    if (result.error) {
+      if (req.file) fs.unlink(req.file.path, () => {});
+      return res.status(400).send({ success: false, message: result.error.details[0].message.replace(/"/g, "") });
+    }
+
+    if (req.file) {
+      removeUploadedIcon(appToEdit.img_name);
+      appToEdit.img_name = "images/" + req.file.filename;
+    }
+
+    appToEdit.name = result.value.name;
+    appToEdit.category = result.value.category;
+    appToEdit.price = result.value.price;
+    appToEdit.description = result.value.description;
+    appToEdit.color = categoryColors[result.value.category];
+    appToEdit.website = result.value.website || "";
+
+    res.status(200).send({ success: true, message: `${appToEdit.name} was updated!`, app: appToEdit });
+  });
+});
+
+//delete request that removes an app from the list
+app.delete("/api/apps/:id", (req, res) => {
+  const index = apps.findIndex((item) => item._id === parseInt(req.params.id));
+
+  if (index === -1) {
+    return res.status(404).send({ success: false, message: "That app could not be found." });
+  }
+
+  const [deletedApp] = apps.splice(index, 1);
+  removeUploadedIcon(deletedApp.img_name);
+
+  res.status(200).send({ success: true, message: `${deletedApp.name} was deleted.`, app: deletedApp });
 });
 
 app.listen(PORT, () => {

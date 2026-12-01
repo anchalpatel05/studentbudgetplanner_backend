@@ -41,6 +41,24 @@
 
         <article class="endpoint-card">
             <div class="endpoint-head">
+                <p class="method put">PUT</p>
+                <h3>Edit an App</h3>
+            </div>
+            <p>Updates the app with that id. The data is checked with the same Joi rules as adding an app. A new <code>img</code> icon is optional; without one the current icon is kept.</p>
+            <p class="endpoint-path">/api/apps/:id</p>
+        </article>
+
+        <article class="endpoint-card">
+            <div class="endpoint-head">
+                <p class="method delete">DELETE</p>
+                <h3>Delete an App</h3>
+            </div>
+            <p>Removes the app with that id from the list and replies whether it was deleted.</p>
+            <p class="endpoint-path">/api/apps/:id</p>
+        </article>
+
+        <article class="endpoint-card">
+            <div class="endpoint-head">
                 <p class="method">GET</p>
                 <h3>App Images</h3>
             </div>
