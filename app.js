@@ -4,6 +4,7 @@ const Joi = require("joi");
 const multer = require("multer");
 const path = require("path");
 const fs = require("fs");
+const mongoose = require("mongoose");
 const app = express();
 
 const PORT = process.env.PORT || 3001;
@@ -48,10 +49,32 @@ const categoryColors = {
   Transportation: "red",
 };
 
-//list of finance apps shown on the Resources page of the react site
-const apps = [
+//connect to MongoDB Atlas (the connection string is kept in .env locally and in Render's environment settings)
+mongoose
+  .connect(process.env.MONGODB_URI)
+  .then(() => {
+    console.log("Connected to mongodb...");
+    seedApps();
+  })
+  .catch((err) => console.error("could not connect to mongodb...", err));
+
+//schema for a finance app - img_name is the picture saved for each app
+const appSchema = new mongoose.Schema({
+  name: { type: String, required: true },
+  category: { type: String, required: true },
+  price: { type: String, required: true },
+  description: { type: String, required: true },
+  color: { type: String, default: "" },
+  img_name: { type: String, default: "images/default.svg" },
+  website: { type: String, default: "" },
+});
+
+//model used to read and save apps in the "apps" collection
+const FinanceApp = mongoose.model("App", appSchema);
+
+//starting apps that are added the first time the database is empty
+const starterApps = [
   {
-    _id: 1,
     name: "Mint",
     category: "Budgeting",
     price: "FREE",
@@ -61,7 +84,6 @@ const apps = [
     website: "https://mint.intuit.com",
   },
   {
-    _id: 2,
     name: "YNAB",
     category: "Budgeting",
     price: "PAID",
@@ -71,7 +93,6 @@ const apps = [
     website: "https://www.ynab.com",
   },
   {
-    _id: 3,
     name: "Acorns",
     category: "Investing",
     price: "PAID",
@@ -81,7 +102,6 @@ const apps = [
     website: "https://www.acorns.com",
   },
   {
-    _id: 4,
     name: "Ally Bank",
     category: "Savings",
     price: "FREE",
@@ -91,7 +111,6 @@ const apps = [
     website: "https://www.ally.com",
   },
   {
-    _id: 5,
     name: "Credit Karma",
     category: "Credit",
     price: "FREE",
@@ -101,7 +120,6 @@ const apps = [
     website: "https://www.creditkarma.com",
   },
   {
-    _id: 6,
     name: "Venmo / Cash App",
     category: "Transfers",
     price: "FREE",
@@ -111,7 +129,6 @@ const apps = [
     website: "https://venmo.com",
   },
   {
-    _id: 7,
     name: "GasBuddy",
     category: "Transportation",
     price: "FREE",
@@ -121,7 +138,6 @@ const apps = [
     website: "https://www.gasbuddy.com",
   },
   {
-    _id: 8,
     name: "Goodbudget",
     category: "Budgeting",
     price: "FREE",
@@ -132,13 +148,25 @@ const apps = [
   },
 ];
 
+const seedApps = async () => {
+  if ((await FinanceApp.countDocuments()) === 0) {
+    await FinanceApp.insertMany(starterApps);
+    console.log("Added the starter apps to the database");
+  }
+};
+
 app.get("/", (req, res) => {
   res.sendFile(__dirname + "/public/index.html");
 });
 
-//get request that sends the list of apps to the client
-app.get("/api/apps", (req, res) => {
-  res.json(apps);
+//get request that sends the list of apps from the database to the client
+app.get("/api/apps", async (req, res) => {
+  try {
+    const apps = await FinanceApp.find();
+    res.json(apps);
+  } catch (err) {
+    res.status(500).send({ success: false, message: "Could not load the apps." });
+  }
 });
 
 //checks an app before it is added or edited (the react form uses the same rules)
@@ -154,12 +182,23 @@ const validateApp = (newApp) => {
   return schema.validate(newApp);
 };
 
-//post request that adds a new app to the list
+//sends back a readable message when an uploaded icon is rejected
+const uploadErrorMessage = (uploadError) =>
+  uploadError.code === "LIMIT_FILE_SIZE" ? "The icon must be smaller than 2MB." : uploadError.message;
+
+//deletes an icon that was uploaded through the form (the starting icons are never removed)
+const removeUploadedIcon = (imgName) => {
+  const fileName = path.basename(imgName);
+  if (/^\d+\./.test(fileName)) {
+    fs.unlink(path.join(__dirname, "public", "images", fileName), () => {});
+  }
+};
+
+//post request that saves a new app to the database
 app.post("/api/apps", (req, res) => {
-  upload.single("img")(req, res, (uploadError) => {
+  upload.single("img")(req, res, async (uploadError) => {
     if (uploadError) {
-      const message = uploadError.code === "LIMIT_FILE_SIZE" ? "The icon must be smaller than 2MB." : uploadError.message;
-      return res.status(400).send({ success: false, message });
+      return res.status(400).send({ success: false, message: uploadErrorMessage(uploadError) });
     }
 
     const result = validateApp(req.body);
@@ -170,43 +209,31 @@ app.post("/api/apps", (req, res) => {
       return res.status(400).send({ success: false, message: result.error.details[0].message.replace(/"/g, "") });
     }
 
-    const newApp = {
-      _id: Math.max(0, ...apps.map((item) => item._id)) + 1,
-      name: result.value.name,
-      category: result.value.category,
-      price: result.value.price,
-      description: result.value.description,
-      color: categoryColors[result.value.category],
-      img_name: req.file ? "images/" + req.file.filename : "images/default.svg",
-      website: result.value.website || "",
-    };
+    try {
+      const newApp = new FinanceApp({
+        name: result.value.name,
+        category: result.value.category,
+        price: result.value.price,
+        description: result.value.description,
+        color: categoryColors[result.value.category],
+        img_name: req.file ? "images/" + req.file.filename : "images/default.svg",
+        website: result.value.website || "",
+      });
 
-    apps.push(newApp);
-    res.status(201).send({ success: true, message: `${newApp.name} was added!`, app: newApp });
+      const savedApp = await newApp.save();
+      res.status(201).send({ success: true, message: `${savedApp.name} was added!`, app: savedApp });
+    } catch (err) {
+      if (req.file) fs.unlink(req.file.path, () => {});
+      res.status(500).send({ success: false, message: "Could not save the app." });
+    }
   });
 });
 
-//deletes an icon that was uploaded through the form (the starting icons are never removed)
-const removeUploadedIcon = (imgName) => {
-  const fileName = path.basename(imgName);
-  if (/^\d+\./.test(fileName)) {
-    fs.unlink(path.join(__dirname, "public", "images", fileName), () => {});
-  }
-};
-
-//put request that edits an app (a new icon is optional, otherwise the old one is kept)
+//put request that edits an app in the database (a new icon is optional, otherwise the old one is kept)
 app.put("/api/apps/:id", (req, res) => {
-  upload.single("img")(req, res, (uploadError) => {
+  upload.single("img")(req, res, async (uploadError) => {
     if (uploadError) {
-      const message = uploadError.code === "LIMIT_FILE_SIZE" ? "The icon must be smaller than 2MB." : uploadError.message;
-      return res.status(400).send({ success: false, message });
-    }
-
-    const appToEdit = apps.find((item) => item._id === parseInt(req.params.id));
-
-    if (!appToEdit) {
-      if (req.file) fs.unlink(req.file.path, () => {});
-      return res.status(404).send({ success: false, message: "That app could not be found." });
+      return res.status(400).send({ success: false, message: uploadErrorMessage(uploadError) });
     }
 
     const result = validateApp(req.body);
@@ -216,34 +243,53 @@ app.put("/api/apps/:id", (req, res) => {
       return res.status(400).send({ success: false, message: result.error.details[0].message.replace(/"/g, "") });
     }
 
-    if (req.file) {
-      removeUploadedIcon(appToEdit.img_name);
-      appToEdit.img_name = "images/" + req.file.filename;
+    try {
+      const appToEdit = mongoose.isValidObjectId(req.params.id) ? await FinanceApp.findById(req.params.id) : null;
+
+      if (!appToEdit) {
+        if (req.file) fs.unlink(req.file.path, () => {});
+        return res.status(404).send({ success: false, message: "That app could not be found." });
+      }
+
+      const fieldsToUpdate = {
+        name: result.value.name,
+        category: result.value.category,
+        price: result.value.price,
+        description: result.value.description,
+        color: categoryColors[result.value.category],
+        website: result.value.website || "",
+      };
+
+      if (req.file) {
+        fieldsToUpdate.img_name = "images/" + req.file.filename;
+      }
+
+      const updatedApp = await FinanceApp.findByIdAndUpdate(req.params.id, fieldsToUpdate, { returnDocument: "after" });
+
+      if (req.file) removeUploadedIcon(appToEdit.img_name);
+
+      res.status(200).send({ success: true, message: `${updatedApp.name} was updated!`, app: updatedApp });
+    } catch (err) {
+      if (req.file) fs.unlink(req.file.path, () => {});
+      res.status(500).send({ success: false, message: "Could not update the app." });
     }
-
-    appToEdit.name = result.value.name;
-    appToEdit.category = result.value.category;
-    appToEdit.price = result.value.price;
-    appToEdit.description = result.value.description;
-    appToEdit.color = categoryColors[result.value.category];
-    appToEdit.website = result.value.website || "";
-
-    res.status(200).send({ success: true, message: `${appToEdit.name} was updated!`, app: appToEdit });
   });
 });
 
-//delete request that removes an app from the list
-app.delete("/api/apps/:id", (req, res) => {
-  const index = apps.findIndex((item) => item._id === parseInt(req.params.id));
+//delete request that removes an app from the database
+app.delete("/api/apps/:id", async (req, res) => {
+  try {
+    const deletedApp = mongoose.isValidObjectId(req.params.id) ? await FinanceApp.findByIdAndDelete(req.params.id) : null;
 
-  if (index === -1) {
-    return res.status(404).send({ success: false, message: "That app could not be found." });
+    if (!deletedApp) {
+      return res.status(404).send({ success: false, message: "That app could not be found." });
+    }
+
+    removeUploadedIcon(deletedApp.img_name);
+    res.status(200).send({ success: true, message: `${deletedApp.name} was deleted.`, app: deletedApp });
+  } catch (err) {
+    res.status(500).send({ success: false, message: "Could not delete the app." });
   }
-
-  const [deletedApp] = apps.splice(index, 1);
-  removeUploadedIcon(deletedApp.img_name);
-
-  res.status(200).send({ success: true, message: `${deletedApp.name} was deleted.`, app: deletedApp });
 });
 
 app.listen(PORT, () => {
